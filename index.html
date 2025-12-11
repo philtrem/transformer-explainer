@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Deep Dive: Transformer Architecture</title>
+    <style>
+        :root {
+            --bg: #050505;
+            --panel: #111111;
+            --border: #222;
+            --text-main: #e5e5e5;
+            --text-dim: #888;
+            
+            /* Color Coding for Concepts */
+            --c-data: #3b82f6;      /* Blue: The flow of data */
+            --c-attn: #ec4899;      /* Pink: Attention Mechanism */
+            --c-ffn: #f59e0b;       /* Orange: Feed Forward / Processing */
+            --c-prob: #10b981;      /* Green: Probabilities */
+            --c-math: #8b5cf6;      /* Purple: Mathematical Operations */
+
+            --font-main: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            --font-mono: 'SF Mono', 'Menlo', 'Monaco', 'Courier New', monospace;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            background-color: var(--bg);
+            color: var(--text-main);
+            font-family: var(--font-main);
+            height: 100vh;
+            display: grid;
+            grid-template-columns: 1fr 450px; /* Visualization | Sidebar */
+            overflow: hidden;
+        }
+
+        /* --- Visualization Area --- */
+        #viz {
+            position: relative;
+            background: radial-gradient(circle at 50% 50%, #1a1a1a 0%, #000 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        svg {
+            width: 100%;
+            height: 100%;
+            max-width: 900px;
+            max-height: 900px;
+            overflow: visible;
+        }
+
+        /* SVG Components */
+        .block-bg { fill: #0f0f0f; stroke: #333; stroke-width: 1.5; rx: 8; transition: all 0.4s; }
+        .block-bg.highlight-attn { stroke: var(--c-attn); stroke-width: 3; filter: drop-shadow(0 0 10px rgba(236, 72, 153, 0.3)); }
+        .block-bg.highlight-ffn { stroke: var(--c-ffn); stroke-width: 3; filter: drop-shadow(0 0 10px rgba(245, 158, 11, 0.3)); }
+        .block-bg.highlight-norm { stroke: #fff; stroke-width: 2; }
+        
+        .label { font-size: 12px; fill: var(--text-dim); font-weight: 600; text-transform: uppercase; pointer-events: none; }
+        .label-main { font-size: 14px; fill: #fff; font-weight: 700; text-anchor: middle; pointer-events: none; }
+
+        .token-box { fill: #1a1a1a; stroke: #444; transition: all 0.3s; }
+        .token-text { fill: #fff; font-family: var(--font-mono); font-size: 14px; text-anchor: middle; dominant-baseline: middle; }
+        
+        /* Connection Lines */
+        .flow-line { fill: none; stroke: #333; stroke-width: 2; stroke-linecap: round; transition: stroke 0.5s; }
+        .flow-line.active { stroke: var(--c-data); stroke-width: 3; stroke-dasharray: 10; animation: dash 1s linear infinite; }
+        
+        /* Specific Visualizers inside SVG */
+        .matrix-cell { transition: fill 0.3s; }
+        .bar-rect { transition: height 0.5s ease-out, y 0.5s ease-out, fill 0.3s; }
+        
+        /* --- Sidebar --- */
+        #sidebar {
+            background: var(--panel);
+            border-left: 1px solid var(--border);
+            padding: 2rem;
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+            z-index: 10;
+            box-shadow: -5px 0 20px rgba(0,0,0,0.5);
+        }
+
+        .header { margin-bottom: 2rem; border-bottom: 1px solid var(--border); padding-bottom: 1rem; }
+        h1 { font-size: 1.5rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 0.5rem; }
+        .subtitle { font-size: 0.85rem; color: var(--c-data); font-family: var(--font-mono); text-transform: uppercase; letter-spacing: 1px; }
+
+        .content { flex: 1; display: flex; flex-direction: column; justify-content: flex-start; }
+        
+        .step-title { font-size: 1.8rem; line-height: 1.2; margin-bottom: 1rem; color: #fff; }
+        .step-desc { font-size: 1rem; line-height: 1.6; color: var(--text-dim); margin-bottom: 1.5rem; }
+        
+        .concept-tag {
+            display: inline-block;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            font-weight: bold;
+            text-transform: uppercase;
+            margin-bottom: 1rem;
+            background: #222;
+            color: #fff;
+        }
+
+        .math-box {
+            background: #080808;
+            border: 1px solid #333;
+            border-left: 3px solid var(--c-math);
+            padding: 1rem;
+            border-radius: 4px;
+            margin-top: auto;
+            margin-bottom: 2rem;
+            font-family: var(--font-mono);
+            font-size: 0.85rem;
+            color: #d8b4fe;
+            opacity: 0;
+            transform: translateY(10px);
+            transition: all 0.5s;
+        }
+        .math-box.visible { opacity: 1; transform: translateY(0); }
+
+        .controls { display: grid; grid-template-columns: 1fr 2fr; gap: 1rem; margin-top: 1rem; }
+        
+        button {
+            padding: 1rem;
+            border-radius: 6px;
+            border: none;
+            font-weight: 600;
+            cursor: pointer;
+            font-size: 1rem;
+            transition: all 0.2s;
+        }
+        
+        .btn-next { background: var(--c-data); color: white; }
+        .btn-next:hover { background: #2563eb; box-shadow: 0 0 15px rgba(59, 130, 246, 0.4); }
+        .btn-prev { background: transparent; border: 1px solid #444; color: #fff; }
+        .btn-prev:hover { border-color: #888; }
+        .btn-prev:disabled { opacity: 0.3; cursor: not-allowed; }
+
+        /* Animations */
+        @keyframes dash { to { stroke-dashoffset: -20; } }
+        @keyframes pulse { 0% { opacity: 0.4; } 50% { opacity: 1; } 100% { opacity: 0.4; } }
+
+        /* Responsive */
+        @media (max-width: 900px) {
+            body { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+            #sidebar { height: 45vh; border-left: none; border-top: 1px solid var(--border); padding: 1.5rem; }
+            #viz { height: 55vh; }
+            .step-title { font-size: 1.4rem; }
+            .math-box { display: none; } /* Hide math on small screens to save space */
+        }
+    </style>
+</head>
+<body>
+
+    <div id="viz">
+        <svg viewBox="0 0 800 1000" id="main-svg">
+            <defs>
+                <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+                    <path d="M0,0 L0,6 L6,3 z" fill="#333" />
+                </marker>
+                <marker id="arrow-active" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+                    <path d="M0,0 L0,6 L6,3 z" fill="#3b82f6" />
+                </marker>
+                <filter id="glow">
+                    <feGaussianBlur stdDeviation="2.5" result="coloredBlur"/>
+                    <feMerge>
+                        <feMergeNode in="coloredBlur"/>
+                        <feMergeNode in="SourceGraphic"/>
+                    </feMerge>
+                </filter>
+            </defs>
+
+            <!-- 6. Output Distribution (Logits -> Softmax) -->
+            <g id="l-output" transform="translate(100, 50)" opacity="0.3">
+                <rect width="600" height="120" class="block-bg" />
+                <text x="300" y="25" class="label-main">Softmax & Distribution</text>
+                
+                <!-- Probability Histogram -->
+                <g id="prob-chart" transform="translate(50, 40)">
+                    <!-- Bars generated via JS -->
+                </g>
+            </g>
+
+            <!-- Connection 5 -->
+            <path d="M400,200 L400,170" class="flow-line" id="c-5" marker-end="url(#arrow)" />
+
+            <!-- 5. Feed Forward -->
+            <g id="l-ffn" transform="translate(200, 200)" opacity="0.3">
+                <rect width="400" height="80" class="block-bg" />
+                <text x="200" y="45" class="label-main">Feed Forward Network (FFN)</text>
+                <!-- Neural Nodes Icon -->
+                <g transform="translate(20, 20)" opacity="0.5">
+                    <circle cx="10" cy="10" r="4" fill="#fff"/>
+                    <circle cx="10" cy="30" r="4" fill="#fff"/>
+                    <circle cx="40" cy="20" r="4" fill="#fff"/>
+                    <line x1="14" y1="10" x2="36" y2="20" stroke="#555" stroke-width="1"/>
+                    <line x1="14" y1="30" x2="36" y2="20" stroke="#555" stroke-width="1"/>
+                </g>
+            </g>
+
+            <!-- Connection 4 -->
+            <path d="M400,320 L400,280" class="flow-line" id="c-4" marker-end="url(#arrow)" />
+
+            <!-- 4. Add & Norm (Residual) -->
+            <g id="l-norm" transform="translate(200, 320)" opacity="0.3">
+                <rect width="400" height="40" rx="20" class="block-bg" />
+                <text x="200" y="25" class="label-main">Add & Normalize</text>
+                <circle cx="360" cy="20" r="10" stroke="#555" fill="none" />
+                <text x="360" y="24" text-anchor="middle" fill="#555" font-size="12">+</text>
+            </g>
+
+            <!-- Connection 3 -->
+            <path d="M400,400 L400,360" class="flow-line" id="c-3" marker-end="url(#arrow)" />
+
+            <!-- 3. Multi-Head Attention -->
+            <g id="l-attn" transform="translate(100, 400)" opacity="0.3">
+                <rect width="600" height="200" class="block-bg" />
+                <text x="300" y="25" class="label-main">Masked Multi-Head Attention</text>
+                
+                <!-- Internal Attention Mechanics -->
+                <g id="attn-inner" transform="translate(50, 50)" opacity="0">
+                    <!-- Q K V Vectors -->
+                    <g transform="translate(0,0)">
+                        <text x="30" y="0" class="label" fill="#ec4899">Query (Q)</text>
+                        <rect x="10" y="10" width="40" height="120" fill="#222" stroke="#ec4899" rx="4"/>
+                        <text x="120" y="0" class="label" fill="#ec4899">Key (K)</text>
+                        <rect x="100" y="10" width="40" height="120" fill="#222" stroke="#ec4899" rx="4"/>
+                        <text x="400" y="0" class="label" fill="#ec4899">Value (V)</text>
+                        <rect x="380" y="10" width="40" height="120" fill="#222" stroke="#ec4899" rx="4"/>
+                    </g>
+                    
+                    <!-- Attention Matrix (The Scores) -->
+                    <text x="220" y="30" class="label" text-anchor="middle">Scores (Q·K)</text>
+                    <g id="attn-matrix" transform="translate(180, 40)">
+                        <rect width="80" height="80" fill="#111" stroke="#333"/>
+                        <!-- 3x3 Grid representing 3 tokens x 3 tokens -->
+                        <rect x="0" y="0" width="26" height="26" fill="#333" class="matrix-cell" id="m00"/>
+                        <rect x="27" y="0" width="26" height="26" fill="#333" class="matrix-cell" id="m01"/>
+                        <rect x="54" y="0" width="26" height="26" fill="#333" class="matrix-cell" id="m02"/>
+                        
+                        <rect x="0" y="27" width="26" height="26" fill="#333" class="matrix-cell" id="m10"/>
+                        <rect x="27" y="27" width="26" height="26" fill="#333" class="matrix-cell" id="m11"/>
+                        <rect x="54" y="27" width="26" height="26" fill="#333" class="matrix-cell" id="m12"/>
+                        
+                        <rect x="0" y="54" width="26" height="26" fill="#333" class="matrix-cell" id="m20"/>
+                        <rect x="27" y="54" width="26" height="26" fill="#333" class="matrix-cell" id="m21"/>
+                        <rect x="54" y="54" width="26" height="26" fill="#333" class="matrix-cell" id="m22"/>
+                    </g>
+
+                    <line x1="260" y1="80" x2="370" y2="80" stroke="#555" stroke-dasharray="4"/>
+                </g>
+            </g>
+
+            <!-- Connection 2 -->
+            <path d="M400,650 L400,600" class="flow-line" id="c-2" marker-end="url(#arrow)" />
+
+            <!-- 2. Embedding + Positional Encoding -->
+            <g id="l-embed" transform="translate(150, 650)" opacity="0.3">
+                <rect width="500" height="100" class="block-bg" />
+                <text x="250" y="30" class="label-main">Embedding & Positional Encoding</text>
+                
+                <!-- Vector Viz -->
+                <g transform="translate(50, 45)" id="vector-viz">
+                    <rect x="0" y="0" width="400" height="40" fill="url(#grad-embed)" opacity="0.2"/>
+                    <g id="sine-waves" stroke="#555" fill="none" stroke-width="1.5">
+                        <path d="M0,20 Q20,0 40,20 T80,20 T120,20" />
+                        <path d="M0,20 Q40,40 80,20 T160,20" />
+                    </g>
+                </g>
+            </g>
+
+            <!-- Connection 1 -->
+            <path d="M400,820 L400,750" class="flow-line" id="c-1" marker-end="url(#arrow)" />
+
+            <!-- 1. Input Tokens -->
+            <g id="l-input" transform="translate(250, 820)">
+                <g transform="translate(0,0)" class="token-group">
+                    <rect width="80" height="50" rx="4" class="token-box" id="t-0" />
+                    <text x="40" y="25" class="token-text">The</text>
+                </g>
+                <g transform="translate(110,0)" class="token-group">
+                    <rect width="80" height="50" rx="4" class="token-box" id="t-1" />
+                    <text x="40" y="25" class="token-text">cat</text>
+                </g>
+                <g transform="translate(220,0)" class="token-group">
+                    <rect width="80" height="50" rx="4" class="token-box" id="t-2" />
+                    <text x="40" y="25" class="token-text">sat</text>
+                </g>
+            </g>
+
+            <!-- Residual Line (Long Skip) -->
+            <path d="M650,680 L750,680 L750,340 L600,340" fill="none" stroke="#333" stroke-width="1" stroke-dasharray="5" id="c-resid" opacity="0.2"/>
+
+        </svg>
+    </div>
+
+    <div id="sidebar">
+        <div class="header">
+            <h1>Transformer</h1>
+            <div class="subtitle">Architecture Deep Dive</div>
+        </div>
+
+        <div class="content">
+            <span class="concept-tag" id="tag">Overview</span>
+            <h2 class="step-title" id="title">Introduction</h2>
+            <p class="step-desc" id="desc">
+                The Transformer is the architecture behind modern LLMs like GPT-4. Unlike previous Recurrent Neural Networks (RNNs) that read one word at a time, Transformers process entire sequences in parallel using a mechanism called <strong>Attention</strong>.<br><br>
+                We will trace the input sequence <code>["The", "cat", "sat"]</code> to see how the model calculates the probability distribution for the next word.
+            </p>
+            
+            <div class="math-box" id="math"></div>
+        </div>
+
+        <div class="controls">
+            <button class="btn-prev" id="prevBtn" disabled>Back</button>
+            <button class="btn-next" id="nextBtn">Start Deep Dive</button>
+        </div>
+    </div>
+
+<script>
+    // --- Data & State ---
+    const tokens = ["The", "cat", "sat"];
+    const vocab = [
+        { word: "on", prob: 0.65 },
+        { word: "down", prob: 0.20 },
+        { word: "up", prob: 0.08 },
+        { word: "quietly", prob: 0.05 },
+        { word: "happily", prob: 0.02 }
+    ];
+
+    const steps = [
+        {
+            id: 'intro',
+            tag: 'Overview',
+            title: 'Introduction',
+            desc: 'The Transformer architecture processes sequences in parallel. We will visualize how the model predicts the next word after "The cat sat".',
+            math: null,
+            viz: resetAll
+        },
+        {
+            id: 'tokenization',
+            tag: 'Preprocessing',
+            title: 'Tokenization',
+            desc: 'Raw text is sliced into "Tokens". A token can be a word, part of a word, or a symbol. Each token is assigned a unique integer ID from the model\'s vocabulary.',
+            math: 'Input = [ID(The), ID(cat), ID(sat)]',
+            viz: () => {
+                resetAll();
+                highlight('l-input');
+                document.querySelectorAll('.token-box').forEach(b => b.style.fill = '#3b82f6');
+            }
+        },
+        {
+            id: 'embedding',
+            tag: 'Vector Space',
+            title: 'Embeddings',
+            desc: 'Integer IDs are converted into dense vectors (lists of numbers). This places tokens in a multi-dimensional space where semantically similar words are geometrically closer.',
+            math: 'E(x) ∈ ℝ^d_model',
+            viz: () => {
+                resetAll();
+                highlight('l-embed');
+                activateFlow('c-1');
+                document.getElementById('l-input').style.opacity = 1;
+            }
+        },
+        {
+            id: 'pos-encoding',
+            tag: 'Vector Space',
+            title: 'Positional Encoding',
+            desc: 'Since the model processes tokens in parallel, it has no inherent sense of order. We add a "Positional Encoding" vector (using Sine/Cosine frequencies) so the model knows "The" came before "cat".',
+            math: 'PE(pos, 2i) = sin(pos / 10000^(2i/d))',
+            viz: () => {
+                resetAll();
+                highlight('l-embed');
+                document.getElementById('l-embed').style.opacity = 1;
+                document.getElementById('sine-waves').style.stroke = '#ec4899';
+            }
+        },
+        {
+            id: 'attention-qkv',
+            tag: 'Attention Mechanism',
+            title: 'Query, Key, Value',
+            desc: 'Inside the Attention block, each token vector splits into three new vectors: <strong>Query (Q)</strong> (what I am looking for), <strong>Key (K)</strong> (what I contain), and <strong>Value (V)</strong> (what I pass on).',
+            math: 'Q = XW_Q,  K = XW_K,  V = XW_V',
+            viz: () => {
+                resetAll();
+                highlight('l-attn');
+                document.querySelector('.block-bg.highlight-attn').style.stroke = 'var(--c-attn)';
+                activateFlow('c-2');
+                document.getElementById('attn-inner').style.opacity = 1;
+            }
+        },
+        {
+            id: 'attention-score',
+            tag: 'Attention Mechanism',
+            title: 'Dot Product Attention',
+            desc: 'The model calculates a score (dot product) between the Query of the current token ("sat") and the Keys of all previous tokens. This measures relevance. "sat" might pay high attention to "cat" (subject-verb relationship).',
+            math: 'Score = Q · K^T',
+            viz: () => {
+                resetAll();
+                highlight('l-attn');
+                document.getElementById('attn-inner').style.opacity = 1;
+                
+                // Animate Matrix cells (Last row represents 'sat' attending to others)
+                document.getElementById('m20').style.fill = '#555'; // sat -> The (low)
+                document.getElementById('m21').style.fill = '#ec4899'; // sat -> cat (HIGH)
+                document.getElementById('m22').style.fill = '#999'; // sat -> sat (med)
+            }
+        },
+        {
+            id: 'masking',
+            tag: 'Causal Masking',
+            title: 'The Mask',
+            desc: 'In a decoder model (like GPT), a token cannot look at future tokens. We apply a mask (setting scores to -infinity) to the upper triangle of the matrix so "cat" cannot see "sat" during training.',
+            math: 'M_ij = -∞ if j > i',
+            viz: () => {
+                // Dim the upper triangle cells
+                document.getElementById('m01').style.fill = '#000';
+                document.getElementById('m02').style.fill = '#000';
+                document.getElementById('m12').style.fill = '#000';
+                document.getElementById('m01').style.stroke = '#222';
+            }
+        },
+        {
+            id: 'softmax-attn',
+            tag: 'Attention Mechanism',
+            title: 'Softmax & Aggregation',
+            desc: 'Scores are normalized using Softmax. Then, we calculate a weighted sum of the <strong>Value (V)</strong> vectors. If "sat" attends 80% to "cat", the output is largely the Value vector of "cat".',
+            math: 'Attention(Q,K,V) = softmax(scores) · V',
+            viz: () => {
+                document.getElementById('m21').setAttribute('filter', 'url(#glow)');
+            }
+        },
+        {
+            id: 'residual',
+            tag: 'Stability',
+            title: 'Residual & Norm',
+            desc: 'The attention output is added to the original input (Residual Connection). This allows gradients to flow easily during training, solving the "vanishing gradient" problem.',
+            math: 'Output = LayerNorm(x + Attention(x))',
+            viz: () => {
+                resetAll();
+                highlight('l-norm');
+                activateFlow('c-3');
+                document.getElementById('c-resid').style.stroke = '#fff';
+                document.getElementById('c-resid').style.opacity = 1;
+            }
+        },
+        {
+            id: 'ffn',
+            tag: 'Processing',
+            title: 'Feed Forward Network',
+            desc: 'The context-aware vector now passes through a standard neural network (MLP). This layer processes the information, applying non-linearity (like ReLU or GELU) to understand complex patterns.',
+            math: 'FFN(x) = max(0, xW_1 + b_1)W_2 + b_2',
+            viz: () => {
+                resetAll();
+                highlight('l-ffn');
+                document.querySelector('.block-bg.highlight-ffn').style.stroke = 'var(--c-ffn)';
+                activateFlow('c-4');
+            }
+        },
+        {
+            id: 'logits',
+            tag: 'Output',
+            title: 'Logits',
+            desc: 'The final vector is projected onto the model\'s entire vocabulary size (e.g., 50,000 words). These raw numbers are called "Logits". High logits mean the model thinks that word is likely.',
+            math: 'Logits = xW_vocab',
+            viz: () => {
+                resetAll();
+                highlight('l-output');
+                activateFlow('c-5');
+            }
+        },
+        {
+            id: 'dist',
+            tag: 'Output',
+            title: 'Probability Distribution',
+            desc: 'A final Softmax turns logits into probabilities (summing to 100%). We don\'t just get one word; we get a distribution. The model predicts "on" is 65% likely, "down" is 20%, etc.',
+            math: 'P(w_i) = exp(z_i) / Σ exp(z_j)',
+            viz: () => {
+                highlight('l-output');
+                renderHistogram();
+            }
+        },
+        {
+            id: 'decoding',
+            tag: 'Inference',
+            title: 'Sampling / Decoding',
+            desc: 'To generate text, we select a word from this distribution. "Greedy" search picks the top one ("on"). "Temperature" sampling adds randomness to make the text more creative.',
+            math: 'Next Token: "on"',
+            viz: () => {
+                // Highlight the top bar
+                const bars = document.querySelectorAll('.bar-rect');
+                if(bars[0]) bars[0].style.fill = '#fff';
+            }
+        }
+    ];
+
+    let currentStep = 0;
+
+    // --- DOM Elements ---
+    const tagEl = document.getElementById('tag');
+    const titleEl = document.getElementById('title');
+    const descEl = document.getElementById('desc');
+    const mathEl = document.getElementById('math');
+    const nextBtn = document.getElementById('nextBtn');
+    const prevBtn = document.getElementById('prevBtn');
+    const probChart = document.getElementById('prob-chart');
+
+    // --- Helpers ---
+    function resetAll() {
+        // Reset opacities
+        ['l-output', 'l-ffn', 'l-norm', 'l-attn', 'l-embed', 'l-input'].forEach(id => {
+            document.getElementById(id).style.opacity = 0.3;
+            const bg = document.getElementById(id).querySelector('.block-bg');
+            if(bg) {
+                bg.classList.remove('highlight-attn', 'highlight-ffn', 'highlight-norm');
+                bg.style.stroke = '#333';
+                bg.style.filter = 'none';
+            }
+        });
+
+        // Reset flows
+        document.querySelectorAll('.flow-line').forEach(l => {
+            l.classList.remove('active');
+            l.setAttribute('marker-end', 'url(#arrow)');
+        });
+
+        // Reset specific internals
+        document.getElementById('sine-waves').style.stroke = '#555';
+        document.getElementById('attn-inner').style.opacity = 0;
+        document.querySelectorAll('.token-box').forEach(b => b.style.fill = '#1a1a1a');
+        document.getElementById('c-resid').style.opacity = 0.2;
+        document.getElementById('c-resid').style.stroke = '#333';
+        document.querySelectorAll('.matrix-cell').forEach(c => {
+            c.style.fill = '#333';
+            c.style.stroke = 'none';
+            c.removeAttribute('filter');
+        });
+        probChart.innerHTML = ''; // Clear chart
+    }
+
+    function highlight(id) {
+        const el = document.getElementById(id);
+        el.style.opacity = 1;
+        const bg = el.querySelector('.block-bg');
+        if (id === 'l-attn') bg.classList.add('highlight-attn');
+        else if (id === 'l-ffn') bg.classList.add('highlight-ffn');
+        else if (id === 'l-norm') bg.classList.add('highlight-norm');
+        else bg.style.stroke = '#fff';
+    }
+
+    function activateFlow(id) {
+        const line = document.getElementById(id);
+        line.classList.add('active');
+        line.setAttribute('marker-end', 'url(#arrow-active)');
+    }
+
+    function renderHistogram() {
+        probChart.innerHTML = '';
+        vocab.forEach((item, i) => {
+            const barHeight = item.prob * 100;
+            const yPos = 80 - barHeight;
+            
+            const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+            g.setAttribute('transform', `translate(${i * 100}, 0)`);
+            
+            // Bar
+            const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+            rect.setAttribute('x', 10);
+            rect.setAttribute('y', 80); // Start at bottom
+            rect.setAttribute('width', 50);
+            rect.setAttribute('height', 0);
+            rect.setAttribute('fill', i === 0 ? 'var(--c-prob)' : '#333');
+            rect.setAttribute('class', 'bar-rect');
+            
+            // Text Label
+            const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+            text.setAttribute('x', 35);
+            text.setAttribute('y', 100);
+            text.setAttribute('text-anchor', 'middle');
+            text.setAttribute('fill', '#888');
+            text.setAttribute('font-size', '12');
+            text.textContent = item.word;
+
+            // Percentage
+            const perc = document.createElementNS("http://www.w3.org/2000/svg", "text");
+            perc.setAttribute('x', 35);
+            perc.setAttribute('y', yPos - 5);
+            perc.setAttribute('text-anchor', 'middle');
+            perc.setAttribute('fill', '#fff');
+            perc.setAttribute('font-size', '10');
+            perc.setAttribute('opacity', '0');
+            perc.textContent = (item.prob * 100).toFixed(0) + '%';
+            
+            g.appendChild(rect);
+            g.appendChild(text);
+            g.appendChild(perc);
+            probChart.appendChild(g);
+
+            // Animate
+            setTimeout(() => {
+                rect.setAttribute('height', barHeight);
+                rect.setAttribute('y', yPos);
+                perc.setAttribute('opacity', 1);
+            }, 100 + (i * 100));
+        });
+    }
+
+    // --- Main Logic ---
+    function updateStep() {
+        const s = steps[currentStep];
+        
+        // Update Text
+        tagEl.textContent = s.tag;
+        tagEl.style.color = currentStep === 0 ? '#fff' : 
+                           (s.tag === 'Attention Mechanism' ? 'var(--c-attn)' : 
+                           (s.tag === 'Output' ? 'var(--c-prob)' : 'var(--c-data)'));
+        
+        titleEl.textContent = s.title;
+        descEl.innerHTML = s.desc;
+        
+        // Update Math
+        if (s.math) {
+            mathEl.textContent = s.math;
+            mathEl.classList.add('visible');
+        } else {
+            mathEl.classList.remove('visible');
+        }
+
+        // Run Visualization
+        s.viz();
+
+        // Update Buttons
+        prevBtn.disabled = currentStep === 0;
+        nextBtn.textContent = currentStep === steps.length - 1 ? 'Restart' : 'Next';
+    }
+
+    nextBtn.addEventListener('click', () => {
+        if (currentStep < steps.length - 1) {
+            currentStep++;
+        } else {
+            currentStep = 0;
+        }
+        updateStep();
+    });
+
+    prevBtn.addEventListener('click', () => {
+        if (currentStep > 0) {
+            currentStep--;
+            updateStep();
+        }
+    });
+
+    // Keyboard Nav
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight') nextBtn.click();
+        if (e.key === 'ArrowLeft') prevBtn.click();
+    });
+
+    // Initialize
+    updateStep();
+
+</script>
+</body>
+</html>
